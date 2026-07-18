@@ -2,6 +2,25 @@
 
 Website này chạy hoàn toàn trên trình duyệt bằng HTML, CSS và JavaScript thuần. File câu hỏi không được gửi lên server, không cần đăng nhập, không cần database và có thể dùng offline sau khi mở trang.
 
+Khi giáo viên tạo link thi cho học viên, đề và đáp án được lưu trong Google Apps Script. Học viên chỉ nhận câu hỏi cùng các lựa chọn; máy chủ chấm điểm sau khi nộp bài. Sau khi cập nhật mã Apps Script, cần triển khai một phiên bản Web App mới để áp dụng cơ chế này.
+
+## Kiểm thử tự động
+
+Cần có Node.js để chạy bộ kiểm thử phần đọc Aiken, xáo đáp án và tính điểm:
+
+```powershell
+npm test
+```
+
+## Cấu trúc mã nguồn
+
+- `exam.js`: tạo và kiểm tra đề thi Aiken.
+- `quiz-session.js`: quy tắc phiên thi, thời gian và số lượt làm.
+- `scoring.js`: chấm điểm.
+- `sharing.js`: tạo mã đề, mã hóa và đọc link chia sẻ.
+- `results.js`: lọc và tổng hợp kết quả.
+- `script.js`: điều phối giao diện, sự kiện người dùng và các phần hiển thị.
+
 ## Cách mở website
 
 1. Mở file `index.html` bằng trình duyệt Chrome, Edge hoặc Firefox.

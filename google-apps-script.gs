@@ -1,8 +1,11 @@
-const SPREADSHEET_ID = "1Srpu2LhrJqQj3Zfsn0uFv3eYy9Suz97zCgKc4eKlyFM";
+// Cấu hình trong Apps Script > Project Settings > Script properties, không đưa vào mã nguồn.
+const SPREADSHEET_ID_PROPERTY = "SPREADSHEET_ID";
+const ADMIN_CODE_PROPERTY = "ADMIN_CODE";
 const SUMMARY_SHEET_NAME = "KetQuaTongHop";
 const DETAIL_SHEET_NAME = "ChiTietCauHoi";
 const EXAM_SHEET_NAME = "DeThi";
 const ANTI_CHEAT_SHEET_NAME = "NhatKyHanhVi";
+const SESSION_SHEET_NAME = "PhienThi";
 
 function doGet(e) {
   const spreadsheet = getTargetSpreadsheet();
@@ -29,6 +32,33 @@ function doGet(e) {
     }
 
     return createJsonResponse(response);
+  }
+
+  if (action === "grade") {
+    let response;
+    try {
+      const payload = JSON.parse(e.parameter.payload || "{}");
+      response = { ok: true, result: gradeSharedSubmission(payload) };
+    } catch (error) {
+      response = { ok: false, message: error.message };
+    }
+    return callback
+      ? createJavascriptResponse(callback + "(" + JSON.stringify(response) + ");")
+      : createJsonResponse(response);
+  }
+
+  if (action === "begin") {
+    let response;
+    try { response = { ok: true, session: createExamSession(JSON.parse(e.parameter.payload || "{}")) }; }
+    catch (error) { response = { ok: false, message: error.message }; }
+    return callback ? createJavascriptResponse(callback + "(" + JSON.stringify(response) + ");") : createJsonResponse(response);
+  }
+
+  if (action === "admin") {
+    let response;
+    try { response = { ok: true, data: handleAdminRequest(JSON.parse(e.parameter.payload || "{}")) }; }
+    catch (error) { response = { ok: false, message: error.message }; }
+    return callback ? createJavascriptResponse(callback + "(" + JSON.stringify(response) + ");") : createJsonResponse(response);
   }
 
   return createJsonResponse({
@@ -120,7 +150,8 @@ function saveQuizResult(payload) {
     "Paste",
     "Reload",
     "Tong su kien hanh vi",
-    "Ngay ghi nhan"
+    "Ngay ghi nhan",
+    "Lop / don vi"
   ]);
   const detailSheet = getOrCreateSheet(spreadsheet, DETAIL_SHEET_NAME, [
     "Ma bai nop",
@@ -167,7 +198,8 @@ function saveQuizResult(payload) {
     antiCheatSummary.pasteContent || 0,
     antiCheatSummary.pageReload || 0,
     antiCheatSummary.totalEvents || 0,
-    recordedAt
+    recordedAt,
+    payload.studentClass || ""
   ]);
 
   const detailRows = Array.isArray(payload.details)
@@ -275,6 +307,7 @@ function buildResultEmailBody(payload, submissionId) {
     "Ma bai nop: " + submissionId,
     "Nguoi thi: " + (payload.studentName || ""),
     "Email: " + (payload.studentEmail || ""),
+    "Lop / don vi: " + (payload.studentClass || ""),
     "Ten de: " + (payload.fileName || ""),
     "Bat dau luc: " + formatDateTimeForEmail(payload.startedAt),
     "Nop luc: " + formatDateTimeForEmail(payload.submittedAt),
@@ -353,10 +386,163 @@ function getSharedExam(examId) {
 
   const row = examSheet.getRange(rowIndex, 1, 1, 5).getValues()[0];
 
+  const storedQuestions = row[3] ? JSON.parse(row[3]) : [];
   return {
     examId: row[0],
     fileName: row[1],
     settings: row[2] ? JSON.parse(row[2]) : {},
+    questions: storedQuestions.map(function(question) {
+      return { text: question.text || "", options: question.options || {} };
+    })
+  };
+}
+
+function gradeSharedSubmission(payload) {
+  if (!payload || !payload.examId || !payload.studentName) {
+    throw new Error("Du lieu bai nop khong hop le.");
+  }
+
+  const session = getActiveSession(payload.sessionId, payload.examId, payload.studentEmail || payload.studentName);
+  const storedExam = getStoredExam(payload.examId);
+  const answers = payload.answers || {};
+  const includedQuestionIds = Array.isArray(payload.questionIds) && payload.questionIds.length
+    ? payload.questionIds : storedExam.questions.map(function(question, index) { return "shared-" + (index + 1); });
+  const details = includedQuestionIds.map(function(questionId) {
+    const index = Number(String(questionId).replace(/^shared-/, "")) - 1;
+    const question = storedExam.questions[index];
+    if (!question) throw new Error("Cau hoi bai nop khong hop le.");
+    const selectedAnswer = String(answers[questionId] || "");
+    const isCorrect = selectedAnswer === question.correctAnswer;
+    return {
+      questionText: question.text || "",
+      options: question.options || {},
+      selectedAnswer: selectedAnswer,
+      correctAnswer: question.correctAnswer || "",
+      isCorrect: isCorrect
+    };
+  });
+  const total = details.length;
+  const correct = details.filter(function(detail) { return detail.isCorrect; }).length;
+  const result = {
+    studentName: payload.studentName,
+    studentEmail: payload.studentEmail || "",
+    studentClass: payload.studentClass || "",
+    examId: storedExam.examId,
+    fileName: storedExam.fileName,
+    startedAt: payload.startedAt || new Date().toISOString(),
+    submittedAt: new Date().toISOString(),
+    total: total,
+    correct: correct,
+    wrong: total - correct,
+    score: total ? Number((correct / total * 10).toFixed(2)) : 0,
+    percent: total ? Number((correct / total * 100).toFixed(2)) : 0,
+    details: details,
+    settings: storedExam.settings,
+    sendEmailResult: storedExam.settings.sendEmailResult !== false,
+    antiCheatSummary: payload.antiCheatSummary || {},
+    antiCheatLog: payload.antiCheatLog || []
+  };
+  const saved = saveQuizResult(result);
+  markSessionSubmitted(session.sessionRow);
+  const clientResult = {
+    studentName: result.studentName,
+    studentEmail: result.studentEmail,
+    studentClass: result.studentClass,
+    examId: result.examId,
+    fileName: result.fileName,
+    startedAt: result.startedAt,
+    submittedAt: result.submittedAt,
+    total: result.total,
+    correct: result.correct,
+    wrong: result.wrong,
+    score: result.score,
+    percent: result.percent,
+    details: [],
+    settings: Object.assign({}, result.settings, { showAnswersAfterSubmit: false }),
+    antiCheatSummary: result.antiCheatSummary,
+    antiCheatLog: result.antiCheatLog,
+    uploadStatus: saved.emailStatus || "Da luu ket qua"
+  };
+  return clientResult;
+}
+
+function createExamSession(payload) {
+  if (!payload || !payload.examId || !payload.studentName) throw new Error("Thieu thong tin nguoi thi.");
+  const exam = getStoredExam(payload.examId);
+  const settings = exam.settings || {};
+  if (settings.isLocked) throw new Error("Bai thi dang bi khoa.");
+  const now = new Date();
+  const from = settings.availableFrom ? new Date(settings.availableFrom) : null;
+  const until = settings.availableUntil ? new Date(settings.availableUntil) : null;
+  if (from && now < from) throw new Error("Bai thi chua mo.");
+  if (until && now > until) throw new Error("Bai thi da het han.");
+  if (settings.accessCode && String(payload.accessCode || "") !== String(settings.accessCode)) throw new Error("Ma lop hoac mat khau de khong dung.");
+  const learner = normalizeEmail(payload.studentEmail) || String(payload.studentName).trim().toLowerCase();
+  const sheet = getOrCreateSheet(getTargetSpreadsheet(), SESSION_SHEET_NAME, ["Ma phien", "Ma de", "Nguoi thi", "Email", "Bat dau", "Het han", "Da nop", "Ma nguoi thi"]);
+  const rows = sheet.getLastRow() > 1 ? sheet.getRange(2, 1, sheet.getLastRow() - 1, 8).getValues() : [];
+  const maxAttempts = Number(settings.maxAttempts || 1);
+  const used = rows.filter(function(row) { return String(row[1]) === String(exam.examId) && String(row[7]) === learner && String(row[6]) === "TRUE"; }).length;
+  if (used >= maxAttempts) throw new Error("Ban da dung het so lan lam bai.");
+  const sessionId = Utilities.getUuid();
+  const expiresAt = until || new Date(now.getTime() + Math.max(1, Number(settings.timeLimit || 60)) * 60000);
+  sheet.appendRow([sessionId, exam.examId, payload.studentName, payload.studentEmail || "", now, expiresAt, false, learner]);
+  return { sessionId: sessionId, serverStartedAt: now.toISOString(), serverExpiresAt: expiresAt.toISOString(), timeLimit: settings.timeLimit || "" };
+}
+
+function getActiveSession(sessionId, examId, learner) {
+  const sheet = getTargetSpreadsheet().getSheetByName(SESSION_SHEET_NAME);
+  if (!sheet) throw new Error("Khong tim thay phien thi.");
+  const rows = sheet.getRange(2, 1, Math.max(0, sheet.getLastRow() - 1), 8).getValues();
+  const learnerKey = normalizeEmail(learner) || String(learner).trim().toLowerCase();
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    if (String(row[0]) === String(sessionId) && String(row[1]) === String(examId) && String(row[7]) === learnerKey) {
+      if (String(row[6]) === "TRUE") throw new Error("Phien thi da nop bai.");
+      if (new Date() > new Date(row[5])) throw new Error("Phien thi da het han.");
+      return { sessionRow: index + 2 };
+    }
+  }
+  throw new Error("Phien thi khong hop le.");
+}
+
+function markSessionSubmitted(row) { getTargetSpreadsheet().getSheetByName(SESSION_SHEET_NAME).getRange(row, 7).setValue(true); }
+
+function handleAdminRequest(payload) {
+  const adminCode = String(PropertiesService.getScriptProperties().getProperty(ADMIN_CODE_PROPERTY) || "");
+  if (!adminCode || String(payload.adminCode || "") !== adminCode) throw new Error("Ma quan tri khong dung.");
+  const action = payload.action;
+  if (action === "results") return getAdminResults(payload.examId || "");
+  if (action === "lock" || action === "unlock") return setExamLocked(payload.examId, action === "lock");
+  throw new Error("Yeu cau quan tri khong hop le.");
+}
+
+function setExamLocked(examId, isLocked) {
+  const sheet = getTargetSpreadsheet().getSheetByName(EXAM_SHEET_NAME);
+  const rowIndex = sheet ? findRowByFirstColumn(sheet, examId) : -1;
+  if (rowIndex <= 0) throw new Error("Khong tim thay de thi.");
+  const settings = JSON.parse(sheet.getRange(rowIndex, 3).getValue() || "{}");
+  settings.isLocked = isLocked;
+  sheet.getRange(rowIndex, 3).setValue(JSON.stringify(settings));
+  return { examId: examId, isLocked: isLocked };
+}
+
+function getAdminResults(examId) {
+  const sheet = getTargetSpreadsheet().getSheetByName(SUMMARY_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 20).getValues();
+  return values.filter(function(row) { return !examId || String(row[3]) === String(examId); }).map(function(row) {
+    return { submissionId: row[0], studentName: row[1], studentEmail: row[2], fileName: row[3], startedAt: row[4], submittedAt: row[5], total: row[6], correct: row[7], score: row[9], percent: row[10], studentClass: row[19] };
+  });
+}
+
+function getStoredExam(examId) {
+  const spreadsheet = getTargetSpreadsheet();
+  const examSheet = spreadsheet.getSheetByName(EXAM_SHEET_NAME);
+  const rowIndex = examSheet ? findRowByFirstColumn(examSheet, examId) : -1;
+  if (rowIndex <= 0) throw new Error("Khong tim thay de thi.");
+  const row = examSheet.getRange(rowIndex, 1, 1, 5).getValues()[0];
+  return {
+    examId: row[0], fileName: row[1], settings: row[2] ? JSON.parse(row[2]) : {},
     questions: row[3] ? JSON.parse(row[3]) : []
   };
 }
@@ -394,7 +580,7 @@ function findRowByFirstColumn(sheet, value) {
 }
 
 function getTargetSpreadsheet() {
-  const configuredId = SPREADSHEET_ID.trim();
+  const configuredId = String(PropertiesService.getScriptProperties().getProperty(SPREADSHEET_ID_PROPERTY) || "").trim();
 
   if (configuredId) {
     return SpreadsheetApp.openById(configuredId);
@@ -406,7 +592,7 @@ function getTargetSpreadsheet() {
     return activeSpreadsheet;
   }
 
-  throw new Error("Chua cau hinh SPREADSHEET_ID. Hay dan ID Google Sheet vao dong dau tien cua Apps Script.");
+  throw new Error("Chua cau hinh SPREADSHEET_ID trong Script properties.");
 }
 
 function parsePayload(e) {

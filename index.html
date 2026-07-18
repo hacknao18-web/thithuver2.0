@@ -7,24 +7,56 @@
   <title>Website thi trắc nghiệm từ file Aiken Moodle</title>
   <link rel="stylesheet" href="style.css">
 </head>
-<body class="teacher-mode">
+<body class="role-selection-mode">
   <header class="site-header">
     <div class="container header-content">
       <div>
-        <p class="eyebrow">Thi trắc nghiệm offline</p>
-        <h1 id="pageTitle">Thi trắc nghiệm từ file Aiken Moodle</h1>
+        <p id="pageEyebrow" class="eyebrow">Hệ thống thi trắc nghiệm</p>
+        <h1 id="pageTitle">Chọn khu vực sử dụng</h1>
       </div>
       <div class="header-actions">
-        <div class="mode-switch" aria-label="Chọn chế độ sử dụng">
-          <button id="teacherModeBtn" class="mode-button active" type="button">Giáo viên</button>
-          <button id="studentModeBtn" class="mode-button" type="button">Học viên</button>
-        </div>
-        <button id="scrollHistoryBtn" class="ghost-button" type="button">Lịch sử</button>
+        <span id="roleBadge" class="role-badge hidden"></span>
+        <button id="backToRolesBtn" class="header-button hidden" type="button">Đổi khu vực</button>
+        <button id="scrollHistoryBtn" class="header-button hidden" type="button">Lịch sử</button>
       </div>
     </div>
   </header>
 
   <main class="container main-layout">
+    <section id="roleSelectionSection" class="role-selection" aria-labelledby="roleSelectionTitle">
+      <div class="role-intro">
+        <p class="eyebrow">Bắt đầu</p>
+        <h2 id="roleSelectionTitle">Bạn sử dụng website với vai trò nào?</h2>
+        <p>Hai khu vực được tách riêng để mỗi người chỉ nhìn thấy đúng công cụ mình cần.</p>
+      </div>
+
+      <div class="role-grid">
+        <article class="role-card teacher-role-card">
+          <span class="role-icon" aria-hidden="true">GV</span>
+          <div>
+            <p class="role-label">Khu vực giáo viên</p>
+            <h3>Tạo và quản lý bài thi</h3>
+            <p>Tải file Aiken, cấu hình đề, tạo link cho học viên và xem lịch sử kết quả.</p>
+          </div>
+          <button id="teacherModeBtn" class="primary-button" type="button">Vào khu vực giáo viên</button>
+        </article>
+
+        <article class="role-card student-role-card">
+          <span class="role-icon" aria-hidden="true">HV</span>
+          <div>
+            <p class="role-label">Khu vực học viên</p>
+            <h3>Làm bài từ link được gửi</h3>
+            <p>Học viên mở đúng link do giáo viên cung cấp. Khu vực này không hiển thị công cụ tạo đề.</p>
+          </div>
+          <button id="studentModeBtn" class="secondary-button" type="button" aria-expanded="false" aria-controls="studentAccessPanel">Tôi là học viên</button>
+          <div id="studentAccessPanel" class="student-access-panel hidden" role="status">
+            <strong>Hãy mở link bài thi do giáo viên gửi.</strong>
+            <span>Link thường có mã đề ở cuối, ví dụ <code>#exam=...</code>.</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <section class="panel upload-panel teacher-panel" aria-labelledby="uploadTitle">
       <div class="section-heading">
         <div>
@@ -106,6 +138,18 @@
           <small>Kết quả sẽ được gửi về email này sau khi nộp bài.</small>
         </label>
 
+        <label id="studentClassField" class="time-input">
+          <span>Lớp / đơn vị</span>
+          <input id="studentClass" type="text" maxlength="80" autocomplete="organization" placeholder="Ví dụ: Lớp A1 hoặc Đại đội 2">
+          <small>Dùng để giáo viên tổng hợp và lọc kết quả theo lớp.</small>
+        </label>
+
+        <label id="studentAccessCodeField" class="time-input">
+          <span>Mã lớp / mật khẩu đề</span>
+          <input id="studentAccessCode" type="password" maxlength="80" autocomplete="one-time-code" placeholder="Nhập mã do giáo viên cung cấp">
+          <small>Chỉ cần nhập khi giáo viên đặt mã cho đề thi.</small>
+        </label>
+
         <label class="choice-card teacher-option">
           <input id="shuffleQuestions" type="checkbox">
           <span>
@@ -149,6 +193,12 @@
           <span>Số lần làm tối đa</span>
           <input id="maxAttempts" type="number" min="1" max="20" value="1">
           <small>Tính theo email học viên trên cùng trình duyệt.</small>
+        </label>
+
+        <label class="time-input teacher-option">
+          <span>Mã lớp / mật khẩu đề</span>
+          <input id="examAccessCode" type="password" maxlength="80" autocomplete="new-password" placeholder="Để trống nếu không yêu cầu mã">
+          <small>Học viên phải nhập đúng mã này trước khi máy chủ cấp phiên thi.</small>
         </label>
 
         <label class="choice-card teacher-option">
@@ -266,12 +316,39 @@
     <section id="historySection" class="panel teacher-panel" aria-labelledby="historyTitle">
       <div class="section-heading">
         <div>
-          <p class="eyebrow">LocalStorage</p>
-          <h2 id="historyTitle">Lịch sử làm bài</h2>
+          <p class="eyebrow">Tổng quan</p>
+          <h2 id="historyTitle">Kết quả bài thi</h2>
         </div>
         <button id="clearHistoryBtn" class="ghost-button danger-text" type="button">Xóa lịch sử</button>
       </div>
 
+      <div id="dashboardSummary" class="dashboard-summary" aria-live="polite"></div>
+
+      <div class="dashboard-filters" aria-label="Bộ lọc kết quả">
+        <label class="filter-field filter-search">
+          <span>Tìm kiếm</span>
+          <input id="historySearch" type="search" placeholder="Tên hoặc email học viên">
+        </label>
+        <label class="filter-field">
+          <span>Đề thi</span>
+          <select id="historyExamFilter"><option value="">Tất cả đề thi</option></select>
+        </label>
+        <label class="filter-field">
+          <span>Lớp / đơn vị</span>
+          <select id="historyClassFilter"><option value="">Tất cả lớp</option></select>
+        </label>
+        <label class="filter-field">
+          <span>Từ ngày</span>
+          <input id="historyDateFrom" type="date">
+        </label>
+        <label class="filter-field">
+          <span>Đến ngày</span>
+          <input id="historyDateTo" type="date">
+        </label>
+        <button id="resetHistoryFiltersBtn" class="ghost-button filter-reset" type="button">Đặt lại bộ lọc</button>
+      </div>
+
+      <p id="historyFilterStatus" class="filter-status"></p>
       <div id="historyList" class="history-list"></div>
     </section>
   </main>
@@ -286,6 +363,12 @@
     </div>
   </div>
 
+  <script src="quiz-core.js"></script>
+  <script src="exam.js"></script>
+  <script src="quiz-session.js"></script>
+  <script src="scoring.js"></script>
+  <script src="sharing.js"></script>
+  <script src="results.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

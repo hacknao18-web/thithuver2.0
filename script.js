@@ -27,6 +27,9 @@ const sendEmailResultInput = document.getElementById("sendEmailResult");
 const requireStudentEmailInput = document.getElementById("requireStudentEmail");
 const studentNameInput = document.getElementById("studentName");
 const studentEmailInput = document.getElementById("studentEmail");
+const studentClassInput = document.getElementById("studentClass");
+const studentAccessCodeInput = document.getElementById("studentAccessCode");
+const examAccessCodeInput = document.getElementById("examAccessCode");
 const resultEndpointInput = document.getElementById("resultEndpoint");
 const startQuizBtn = document.getElementById("startQuizBtn");
 const quizList = document.getElementById("quizList");
@@ -40,11 +43,23 @@ const timerWarning = document.getElementById("timerWarning");
 const scoreSummary = document.getElementById("scoreSummary");
 const resultList = document.getElementById("resultList");
 const historyList = document.getElementById("historyList");
+const dashboardSummary = document.getElementById("dashboardSummary");
+const historySearchInput = document.getElementById("historySearch");
+const historyExamFilter = document.getElementById("historyExamFilter");
+const historyClassFilter = document.getElementById("historyClassFilter");
+const historyDateFromInput = document.getElementById("historyDateFrom");
+const historyDateToInput = document.getElementById("historyDateTo");
+const historyFilterStatus = document.getElementById("historyFilterStatus");
+const resetHistoryFiltersBtn = document.getElementById("resetHistoryFiltersBtn");
 const clearHistoryBtn = document.getElementById("clearHistoryBtn");
 const scrollHistoryBtn = document.getElementById("scrollHistoryBtn");
 const teacherModeBtn = document.getElementById("teacherModeBtn");
 const studentModeBtn = document.getElementById("studentModeBtn");
 const pageTitle = document.getElementById("pageTitle");
+const pageEyebrow = document.getElementById("pageEyebrow");
+const roleBadge = document.getElementById("roleBadge");
+const backToRolesBtn = document.getElementById("backToRolesBtn");
+const studentAccessPanel = document.getElementById("studentAccessPanel");
 const copyShareLinkBtn = document.getElementById("copyShareLinkBtn");
 const shareQuizLink = document.getElementById("shareQuizLink");
 const shareLinkWarning = document.getElementById("shareLinkWarning");
@@ -170,6 +185,7 @@ let remainingSeconds = 0;
 let quizStartTime = null;
 let currentStudentName = "";
 let currentStudentEmail = "";
+let currentStudentClass = "";
 let isSubmitting = false;
 let isStudentMode = false;
 let sharedQuizConfig = null;
@@ -177,6 +193,7 @@ let currentSharedExamId = "";
 let lastSavedExamId = "";
 let saveExamTimerId = null;
 let latestSharePayload = null;
+let currentServerSessionId = "";
 
 const AntiCheatMonitor = (() => {
   const DUPLICATE_EVENT_MS = 900;
@@ -413,6 +430,7 @@ const AntiCheatMonitor = (() => {
       savedAt: new Date().toISOString(),
       studentName: currentStudentName || studentNameInput.value.trim(),
       studentEmail: currentStudentEmail || normalizeEmail(studentEmailInput.value),
+      studentClass: currentStudentClass || studentClassInput.value.trim(),
       currentFileName,
       startedAt: quizStartTime ? quizStartTime.toISOString() : "",
       remainingSeconds,
@@ -487,8 +505,10 @@ const AntiCheatMonitor = (() => {
   function restoreQuizSession(saved) {
     currentStudentName = saved.studentName || "";
     currentStudentEmail = saved.studentEmail || "";
+    currentStudentClass = saved.studentClass || "";
     studentNameInput.value = currentStudentName;
     studentEmailInput.value = currentStudentEmail;
+    studentClassInput.value = currentStudentClass;
     currentFileName = saved.currentFileName || "Bài làm đã khôi phục";
     quizStartTime = saved.startedAt ? new Date(saved.startedAt) : new Date();
     activeQuizQuestions = Array.isArray(saved.activeQuizQuestions) ? saved.activeQuizQuestions : [];
@@ -709,24 +729,42 @@ demoExamBtn.addEventListener("click", () => addDemoExam(false));
 startQuizBtn.addEventListener("click", startQuiz);
 submitQuizBtn.addEventListener("click", () => submitQuiz(false));
 clearHistoryBtn.addEventListener("click", clearHistory);
+historySearchInput.addEventListener("input", renderHistory);
+historyExamFilter.addEventListener("change", renderHistory);
+historyClassFilter.addEventListener("change", renderHistory);
+historyDateFromInput.addEventListener("change", renderHistory);
+historyDateToInput.addEventListener("change", renderHistory);
+resetHistoryFiltersBtn.addEventListener("click", resetHistoryFilters);
+window.addEventListener("offline", () => {
+  if (!quizSection.classList.contains("hidden")) {
+    saveAntiCheatLog();
+    showMessage("Kết nối mạng bị gián đoạn. Bài làm đang được lưu trên thiết bị và có thể khôi phục khi trang được mở lại.", "warning");
+  }
+});
+window.addEventListener("online", () => {
+  if (!quizSection.classList.contains("hidden")) {
+    saveAntiCheatLog();
+    showMessage("Đã có kết nối mạng trở lại. Bài làm hiện tại vẫn được giữ nguyên.", "info");
+  }
+});
 scrollHistoryBtn.addEventListener("click", () => {
   document.getElementById("historySection").scrollIntoView({ behavior: "smooth" });
 });
 teacherModeBtn.addEventListener("click", activateTeacherModeView);
 studentModeBtn.addEventListener("click", activateStudentModeHint);
+backToRolesBtn.addEventListener("click", returnToRoleSelection);
 copyShareLinkBtn.addEventListener("click", copyShareLink);
-[shuffleQuestionsInput, shuffleAnswersInput, timeLimitInput, questionLimitInput, availableFromInput, availableUntilInput, maxAttemptsInput, showAnswersAfterSubmitInput, showScoreAfterSubmitInput, sendEmailResultInput, requireStudentEmailInput].forEach((input) => {
+[shuffleQuestionsInput, shuffleAnswersInput, timeLimitInput, questionLimitInput, availableFromInput, availableUntilInput, maxAttemptsInput, examAccessCodeInput, showAnswersAfterSubmitInput, showScoreAfterSubmitInput, sendEmailResultInput, requireStudentEmailInput].forEach((input) => {
   input.addEventListener("input", updateShareLink);
   input.addEventListener("change", updateShareLink);
 });
 resultEndpointInput.value = DEFAULT_RESULT_ENDPOINT;
 localStorage.setItem(RESULT_ENDPOINT_KEY, DEFAULT_RESULT_ENDPOINT);
 initAntiCheatMonitor();
-updateModeButtons("teacher");
 updateStudentEmailFieldHint(getCurrentQuizSettings());
 
 if (!loadSharedExamFromURL()) {
-  addDemoExam(true);
+  showRoleSelection();
 }
 renderHistory();
 AntiCheatMonitor.restoreIfNeeded();
@@ -752,15 +790,7 @@ function addDemoExam(isInitialLoad) {
 }
 
 function createExamFromContent(fileName, content, id = cryptoRandomId()) {
-  const parsed = parseAiken(content);
-
-  return {
-    id,
-    fileName,
-    questions: parsed.questions,
-    errors: parsed.errors,
-    importedAt: new Date().toISOString()
-  };
+  return QuizExam.create(fileName, content, id, cryptoRandomId);
 }
 
 function loadSharedExamFromURL() {
@@ -789,15 +819,8 @@ function loadSharedExamFromURL() {
     return false;
   }
 
-  try {
-    const payload = decodeQuizPayload(encodedQuiz);
-    importSharedExamPayload(payload);
-    applyStudentMode();
-    return true;
-  } catch (error) {
-    showMessage("Link bài thi không hợp lệ hoặc đã bị cắt ngắn. Vui lòng xin lại link từ giảng viên.", "error");
-    return false;
-  }
+  showMessage("Link cũ không còn được hỗ trợ vì có thể chứa đáp án trong địa chỉ. Vui lòng xin link mới từ giáo viên.", "error");
+  return false;
 }
 
 function importSharedExamPayload(payload) {
@@ -808,9 +831,8 @@ function importSharedExamPayload(payload) {
   const questions = payload.questions.map((question, index) => ({
     id: `shared-${index + 1}`,
     text: question.text || "",
-    options: question.options || {},
-    correctAnswer: question.correctAnswer || ""
-  })).filter((question) => validateQuestion(question).valid);
+    options: question.options || {}
+  })).filter((question) => question.text && OPTION_LABELS.every((label) => question.options[label]));
 
   if (questions.length === 0) {
     throw new Error("Link bài thi không có câu hỏi hợp lệ.");
@@ -863,12 +885,18 @@ function fetchSharedExamById(examId) {
 
 function applyStudentMode() {
   isStudentMode = true;
+  document.body.classList.remove("role-selection-mode");
   document.body.classList.remove("teacher-mode");
   document.body.classList.add("student-mode");
   document.title = "Làm bài thi trắc nghiệm";
+  pageEyebrow.textContent = "Khu vực học viên";
   if (pageTitle) {
     pageTitle.textContent = "Làm bài thi trắc nghiệm";
   }
+  roleBadge.textContent = "Học viên";
+  roleBadge.classList.remove("hidden");
+  backToRolesBtn.classList.remove("hidden");
+  scrollHistoryBtn.classList.add("hidden");
   updateModeButtons("student");
 
   const optionsTitle = document.getElementById("optionsTitle");
@@ -907,12 +935,18 @@ function activateTeacherModeView() {
     return;
   }
 
+  document.body.classList.remove("role-selection-mode");
   document.body.classList.add("teacher-mode");
   document.body.classList.remove("student-mode");
   document.title = "Website thi trắc nghiệm từ file Aiken Moodle";
+  pageEyebrow.textContent = "Khu vực giáo viên";
   if (pageTitle) {
-    pageTitle.textContent = "Thi trắc nghiệm từ file Aiken Moodle";
+    pageTitle.textContent = "Tạo và quản lý bài thi";
   }
+  roleBadge.textContent = "Giáo viên";
+  roleBadge.classList.remove("hidden");
+  backToRolesBtn.classList.remove("hidden");
+  scrollHistoryBtn.classList.remove("hidden");
   const optionsTitle = document.getElementById("optionsTitle");
   const quizTitle = document.getElementById("quizTitle");
   if (optionsTitle) {
@@ -923,27 +957,18 @@ function activateTeacherModeView() {
   }
   startQuizBtn.textContent = "Làm thử đề này";
   updateModeButtons("teacher");
+  if (exams.length === 0) {
+    addDemoExam(true);
+  }
   document.querySelector(".upload-panel").scrollIntoView({ behavior: "smooth" });
   showMessage("Đang ở chế độ giáo viên tạo đề.", "info");
 }
 
 function activateStudentModeHint() {
-  updateModeButtons(isStudentMode ? "student" : "teacher");
-
-  if (isStudentMode) {
-    optionsSection.scrollIntoView({ behavior: "smooth" });
-    showMessage("Đang ở chế độ học viên làm bài.", "info");
-    return;
-  }
-
-  if (shareSection && !shareSection.classList.contains("hidden")) {
-    shareSection.scrollIntoView({ behavior: "smooth" });
-    showMessage("Sao chép link trong khung Link học viên để gửi cho người làm bài.", "info");
-    return;
-  }
-
-  optionsSection.scrollIntoView({ behavior: "smooth" });
-  showMessage("Hãy chọn hoặc tải đề trước, sau đó dùng link học viên được tạo tự động.", "warning");
+  const willOpen = studentAccessPanel.classList.contains("hidden");
+  studentAccessPanel.classList.toggle("hidden", !willOpen);
+  studentModeBtn.setAttribute("aria-expanded", String(willOpen));
+  studentModeBtn.textContent = willOpen ? "Đã hiểu" : "Tôi là học viên";
 }
 
 function updateModeButtons(activeMode) {
@@ -958,6 +983,34 @@ function updateModeButtons(activeMode) {
   studentModeBtn.setAttribute("aria-pressed", String(!isTeacherActive));
 }
 
+function showRoleSelection() {
+  isStudentMode = false;
+  document.body.classList.add("role-selection-mode");
+  document.body.classList.remove("teacher-mode", "student-mode");
+  document.title = "Hệ thống thi trắc nghiệm";
+  pageEyebrow.textContent = "Hệ thống thi trắc nghiệm";
+  pageTitle.textContent = "Chọn khu vực sử dụng";
+  roleBadge.classList.add("hidden");
+  backToRolesBtn.classList.add("hidden");
+  scrollHistoryBtn.classList.add("hidden");
+  studentAccessPanel.classList.add("hidden");
+  studentModeBtn.setAttribute("aria-expanded", "false");
+  studentModeBtn.textContent = "Tôi là học viên";
+}
+
+function returnToRoleSelection() {
+  if (!quizSection.classList.contains("hidden")) {
+    const confirmed = window.confirm("Bài thi đang diễn ra. Nếu rời khỏi khu vực này, bài làm hiện tại sẽ không được nộp. Bạn có muốn tiếp tục không?");
+    if (!confirmed) {
+      return;
+    }
+  }
+
+  stopTimer();
+  stopAntiCheatMonitor();
+  window.location.href = window.location.href.split("#")[0];
+}
+
 function getCurrentQuizSettings() {
   return {
     shuffleQuestions: shuffleQuestionsInput.checked,
@@ -967,6 +1020,7 @@ function getCurrentQuizSettings() {
     availableFrom: availableFromInput.value || "",
     availableUntil: availableUntilInput.value || "",
     maxAttempts: normalizeMaxAttempts(maxAttemptsInput.value),
+    accessCode: examAccessCodeInput.value.trim(),
     showAnswersAfterSubmit: showAnswersAfterSubmitInput.checked,
     showScoreAfterSubmit: showScoreAfterSubmitInput.checked,
     sendEmailResult: sendEmailResultInput.checked,
@@ -982,6 +1036,7 @@ function applyQuizSettings(settings = {}) {
   availableFromInput.value = settings.availableFrom || "";
   availableUntilInput.value = settings.availableUntil || "";
   maxAttemptsInput.value = normalizeMaxAttempts(settings.maxAttempts);
+  examAccessCodeInput.value = settings.accessCode || "";
   showAnswersAfterSubmitInput.checked = settings.showAnswersAfterSubmit !== false;
   showScoreAfterSubmitInput.checked = settings.showScoreAfterSubmit !== false;
   sendEmailResultInput.checked = settings.sendEmailResult !== false;
@@ -990,23 +1045,11 @@ function applyQuizSettings(settings = {}) {
 }
 
 function normalizeMaxAttempts(value) {
-  const parsed = Number(value);
-
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    return 1;
-  }
-
-  return Math.min(20, Math.floor(parsed));
+  return QuizSession.normalizeMaxAttempts(value);
 }
 
 function normalizeQuestionLimit(value) {
-  const parsed = Number(value);
-
-  if (!Number.isFinite(parsed) || parsed < 1) {
-    return "";
-  }
-
-  return Math.floor(parsed);
+  return QuizSession.normalizeQuestionLimit(value);
 }
 
 function updateStudentEmailFieldHint(settings) {
@@ -1077,7 +1120,7 @@ function getSelectedExamIdForAttempt() {
 }
 
 function getAttemptKey(examId, learnerId) {
-  return `${examId}::${normalizeAttemptLearnerId(learnerId)}`;
+  return QuizSession.getAttemptKey(examId, learnerId);
 }
 
 function normalizeAttemptLearnerId(value) {
@@ -1094,23 +1137,7 @@ function getAttemptStore() {
 }
 
 function getAttemptStatus(examId, learnerId, maxAttempts) {
-  const safeMaxAttempts = normalizeMaxAttempts(maxAttempts);
-  const attempts = getAttemptStore();
-  const key = getAttemptKey(examId, learnerId);
-  const used = Number(attempts[key] && attempts[key].count) || 0;
-
-  if (used >= safeMaxAttempts) {
-    return {
-      allowed: false,
-      message: `Bạn đã dùng hết ${safeMaxAttempts} lần làm bài cho đề này.`
-    };
-  }
-
-  return {
-    allowed: true,
-    used,
-    remaining: safeMaxAttempts - used
-  };
+  return QuizSession.getAttemptStatus(getAttemptStore(), examId, learnerId, maxAttempts);
 }
 
 function recordAttempt(examId, learnerId) {
@@ -1313,115 +1340,11 @@ function readTextFile(file) {
 }
 
 function parseAiken(content) {
-  const normalized = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lines = normalized.split("\n");
-  const blocks = [];
-  let currentBlock = [];
-
-  // Gom các dòng thành từng cụm câu hỏi; dòng trống hoặc ANSWER hợp lệ sẽ kết thúc một cụm.
-  lines.forEach((rawLine) => {
-    const line = rawLine.trim();
-
-    if (!line) {
-      if (currentBlock.length > 0) {
-        blocks.push(currentBlock);
-        currentBlock = [];
-      }
-      return;
-    }
-
-    currentBlock.push(line);
-
-    if (/^ANSWER\s*:\s*[A-D]\s*$/i.test(line)) {
-      blocks.push(currentBlock);
-      currentBlock = [];
-    }
-  });
-
-  if (currentBlock.length > 0) {
-    blocks.push(currentBlock);
-  }
-
-  const questions = [];
-  const errors = [];
-
-  blocks.forEach((block, index) => {
-    const question = parseQuestionBlock(block);
-    const validation = validateQuestion(question);
-
-    if (validation.valid) {
-      questions.push({
-        id: cryptoRandomId(),
-        text: question.text,
-        options: question.options,
-        correctAnswer: question.correctAnswer,
-        sourceIndex: index + 1
-      });
-    } else {
-      errors.push({
-        index: index + 1,
-        raw: block.join("\n"),
-        reasons: validation.errors
-      });
-    }
-  });
-
-  return { questions, errors };
-}
-
-function parseQuestionBlock(block) {
-  const questionLines = [];
-  const options = {};
-  let correctAnswer = "";
-
-  // Mỗi dòng được phân loại thành nội dung câu hỏi, lựa chọn A-D hoặc đáp án đúng.
-  block.forEach((line) => {
-    const optionMatch = line.match(/^([A-D])[\.\)]\s+(.+)$/i);
-    const answerMatch = line.match(/^ANSWER\s*:\s*([A-D])\s*$/i);
-
-    if (optionMatch) {
-      options[optionMatch[1].toUpperCase()] = optionMatch[2].trim();
-      return;
-    }
-
-    if (answerMatch) {
-      correctAnswer = answerMatch[1].toUpperCase();
-      return;
-    }
-
-    questionLines.push(line);
-  });
-
-  return {
-    text: questionLines.join(" ").trim(),
-    options,
-    correctAnswer
-  };
+  return QuizCore.parseAiken(content, cryptoRandomId);
 }
 
 function validateQuestion(question) {
-  const errors = [];
-
-  if (!question.text) {
-    errors.push("Thiếu nội dung câu hỏi.");
-  }
-
-  OPTION_LABELS.forEach((label) => {
-    if (!question.options[label]) {
-      errors.push(`Thiếu lựa chọn ${label}.`);
-    }
-  });
-
-  if (!question.correctAnswer) {
-    errors.push("Thiếu dòng ANSWER: A/B/C/D.");
-  } else if (!OPTION_LABELS.includes(question.correctAnswer)) {
-    errors.push("Đáp án đúng phải là A, B, C hoặc D.");
-  }
-
-  return {
-    valid: errors.length === 0,
-    errors
-  };
+  return QuizExam.validate(question);
 }
 
 function getSelectedExam() {
@@ -1589,7 +1512,7 @@ function renderImportErrors() {
   });
 }
 
-function startQuiz() {
+async function startQuiz() {
   if (importedQuestions.length === 0) {
     showMessage("Cần có ít nhất một câu hỏi hợp lệ để bắt đầu làm bài.", "error");
     return;
@@ -1605,6 +1528,7 @@ function startQuiz() {
 
   const studentName = studentNameInput.value.trim().replace(/\s+/g, " ");
   const studentEmail = normalizeEmail(studentEmailInput.value);
+  const studentClass = studentClassInput.value.trim().replace(/\s+/g, " ");
 
   if (!studentName) {
     showMessage("Vui lòng nhập tên người thi trước khi bắt đầu làm bài.", "error");
@@ -1635,8 +1559,21 @@ function startQuiz() {
 
   currentStudentName = studentName;
   currentStudentEmail = studentEmail;
+  currentStudentClass = studentClass;
+  if (isStudentMode && currentSharedExamId) {
+    try {
+      const session = await beginServerSession();
+      currentServerSessionId = session.sessionId;
+      quizStartTime = new Date(session.serverStartedAt);
+      if (session.timeLimit) timeLimitInput.value = session.timeLimit;
+    } catch (error) {
+      showMessage(error.message || "Không thể tạo phiên thi trên máy chủ.", "error");
+      return;
+    }
+  }
   const shouldShuffleQuestions = settings.shuffleQuestions;
-  const shouldShuffleAnswers = settings.shuffleAnswers;
+  // Đáp án đúng chỉ có trên máy chủ; giữ nhãn A/B/C/D gốc để máy chủ chấm chính xác.
+  const shouldShuffleAnswers = !isStudentMode && settings.shuffleAnswers;
   const questionLimit = normalizeQuestionLimit(settings.questionLimit);
   let selectedQuestions = [...importedQuestions];
 
@@ -1664,7 +1601,7 @@ function startQuiz() {
     };
   });
 
-  quizStartTime = new Date();
+  if (!currentServerSessionId) quizStartTime = new Date();
   latestResult = null;
   isSubmitting = false;
   submitQuizBtn.disabled = false;
@@ -1828,10 +1765,23 @@ async function submitQuiz(autoSubmit) {
   await exitFullscreenAfterSubmit();
   submitQuizBtn.classList.add("hidden");
   quizSection.classList.add("hidden");
-  latestResult = calculateScore(answers);
+  try {
+    latestResult = isStudentMode && currentSharedExamId
+      ? await gradeSharedSubmission(answers)
+      : calculateScore(answers);
+  } catch (error) {
+    isSubmitting = false;
+    submitQuizBtn.disabled = false;
+    submitQuizBtn.classList.remove("hidden");
+    quizSection.classList.remove("hidden");
+    showMessage("Chưa thể gửi bài về máy chủ để chấm. Vui lòng kiểm tra kết nối rồi nộp lại.", "error");
+    return;
+  }
   renderResult();
   showMessage(autoSubmit ? "Đã hết giờ, hệ thống đã tự động nộp bài." : "Đã nộp bài và chấm điểm.", "info");
-  await sendResultToWeb(latestResult);
+  if (!(isStudentMode && currentSharedExamId)) {
+    await sendResultToWeb(latestResult);
+  }
   if (isStudentMode) {
     recordAttempt(latestResult.examId, latestResult.studentEmail || latestResult.studentName);
   }
@@ -1839,6 +1789,60 @@ async function submitQuiz(autoSubmit) {
   renderResult();
   renderHistory();
   resultSection.scrollIntoView({ behavior: "smooth" });
+}
+
+function gradeSharedSubmission(answers) {
+  return new Promise((resolve, reject) => {
+    const callbackName = `receiveGrade_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const script = document.createElement("script");
+    const cleanup = () => { delete window[callbackName]; script.remove(); };
+    const payload = {
+      examId: currentSharedExamId,
+      sessionId: currentServerSessionId,
+      studentName: currentStudentName,
+      studentEmail: currentStudentEmail,
+      studentClass: currentStudentClass,
+      startedAt: quizStartTime ? quizStartTime.toISOString() : "",
+      answers,
+      questionIds: activeQuizQuestions.map((question) => question.id),
+      antiCheatSummary: getAntiCheatSummary(),
+      antiCheatLog: AntiCheatMonitor.getEvents()
+    };
+    window[callbackName] = (response) => {
+      cleanup();
+      if (response && response.ok && response.result) resolve(response.result);
+      else reject(new Error(response && response.message ? response.message : "Không chấm được bài."));
+    };
+    script.onerror = () => { cleanup(); reject(new Error("Không kết nối được máy chủ chấm bài.")); };
+    script.src = `${DEFAULT_RESULT_ENDPOINT}?action=grade&payload=${encodeURIComponent(JSON.stringify(payload))}&callback=${encodeURIComponent(callbackName)}`;
+    document.body.appendChild(script);
+  });
+}
+
+function beginServerSession() {
+  return callServerJsonp("begin", {
+    examId: currentSharedExamId,
+    studentName: currentStudentName,
+    studentEmail: currentStudentEmail,
+    studentClass: currentStudentClass,
+    accessCode: studentAccessCodeInput.value
+  }, "session");
+}
+
+function callServerJsonp(action, payload, responseKey) {
+  return new Promise((resolve, reject) => {
+    const callbackName = `server_${action}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const script = document.createElement("script");
+    const cleanup = () => { delete window[callbackName]; script.remove(); };
+    window[callbackName] = (response) => {
+      cleanup();
+      if (response && response.ok && response[responseKey]) resolve(response[responseKey]);
+      else reject(new Error(response && response.message ? response.message : "Máy chủ không xử lý được yêu cầu."));
+    };
+    script.onerror = () => { cleanup(); reject(new Error("Không kết nối được máy chủ.")); };
+    script.src = `${DEFAULT_RESULT_ENDPOINT}?action=${action}&payload=${encodeURIComponent(JSON.stringify(payload))}&callback=${encodeURIComponent(callbackName)}`;
+    document.body.appendChild(script);
+  });
 }
 
 function collectAnswers() {
@@ -1853,41 +1857,19 @@ function collectAnswers() {
 }
 
 function calculateScore(answers) {
-  // So sánh đáp án học sinh chọn với nhãn đáp án gốc để vẫn đúng khi xáo trộn lựa chọn.
-  const details = activeQuizQuestions.map((question) => {
-    const selectedAnswer = answers[question.id] || "";
-    const isCorrect = selectedAnswer === question.correctAnswer;
-
-    return {
-      questionText: question.text,
-      options: question.options,
-      selectedAnswer,
-      correctAnswer: question.correctAnswer,
-      isCorrect
-    };
-  });
-
-  const total = details.length;
-  const correct = details.filter((item) => item.isCorrect).length;
-  const wrong = total - correct;
-  const score = total > 0 ? Number(((correct / total) * 10).toFixed(2)) : 0;
-  const percent = total > 0 ? Number(((correct / total) * 100).toFixed(2)) : 0;
+  const coreResult = QuizScoring.calculate(activeQuizQuestions, answers);
   const antiCheatSummary = getAntiCheatSummary();
   const antiCheatLog = AntiCheatMonitor.getEvents();
 
   return {
     studentName: currentStudentName || studentNameInput.value.trim() || "Chưa nhập tên",
     studentEmail: currentStudentEmail || normalizeEmail(studentEmailInput.value),
+    studentClass: currentStudentClass || studentClassInput.value.trim(),
     examId: getSelectedExamIdForAttempt(),
     fileName: currentFileName || "Không rõ tên file",
     submittedAt: new Date().toISOString(),
     startedAt: quizStartTime ? quizStartTime.toISOString() : new Date().toISOString(),
-    total,
-    correct,
-    wrong,
-    score,
-    percent,
-    details,
+    ...coreResult,
     settings: getCurrentQuizSettings(),
     antiCheatSummary,
     antiCheatLog
@@ -1914,6 +1896,7 @@ async function sendResultToWeb(result) {
       body: JSON.stringify({
         studentName: result.studentName,
         studentEmail: result.studentEmail,
+        studentClass: result.studentClass,
         examId: result.examId,
         fileName: result.fileName,
         submittedAt: result.submittedAt,
@@ -1956,6 +1939,7 @@ function renderResult() {
   scoreSummary.innerHTML = `
     <div class="text-value"><span>${escapeHTML(latestResult.studentName)}</span><small>Người thi</small></div>
     <div class="text-value"><span>${escapeHTML(latestResult.studentEmail || "Chưa có email")}</span><small>Email nhận kết quả</small></div>
+    <div class="text-value"><span>${escapeHTML(latestResult.studentClass || "Chưa nhập lớp")}</span><small>Lớp / đơn vị</small></div>
     <div><span>${latestResult.total}</span><small>Tổng số câu</small></div>
     <div><span>${canShowScore ? latestResult.correct : "Ẩn"}</span><small>Số câu đúng</small></div>
     <div><span>${canShowScore ? latestResult.wrong : "Ẩn"}</span><small>Số câu sai</small></div>
@@ -2032,6 +2016,7 @@ function saveHistory(result) {
     submittedAt: result.submittedAt,
     studentName: result.studentName,
     studentEmail: result.studentEmail || "",
+    studentClass: result.studentClass || "",
     fileName: result.fileName,
     total: result.total,
     correct: canShowScore ? result.correct : "Ẩn",
@@ -2040,34 +2025,80 @@ function saveHistory(result) {
   };
 
   history.unshift(item);
-  // Chỉ giữ 50 lần làm bài gần nhất để localStorage luôn gọn.
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 50)));
+  // Chỉ lưu dữ liệu tóm tắt nên có thể giữ tối đa 1.000 lượt để phục vụ thống kê.
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(0, 1000)));
 }
 
 function renderHistory() {
   const history = getHistory();
+  updateHistoryFilterOptions(history);
+  const filteredHistory = filterHistory(history);
+  renderDashboardSummary(filteredHistory);
   historyList.innerHTML = "";
+  historyFilterStatus.textContent = `Đang hiển thị ${filteredHistory.length} / ${history.length} kết quả lưu trên trình duyệt này.`;
 
-  if (history.length === 0) {
-    historyList.innerHTML = '<div class="empty-state">Chưa có kết quả nào được lưu trên trình duyệt này.</div>';
+  if (filteredHistory.length === 0) {
+    historyList.innerHTML = `<div class="empty-state">${history.length === 0 ? "Chưa có kết quả nào được lưu trên trình duyệt này." : "Không có kết quả phù hợp với bộ lọc."}</div>`;
     return;
   }
 
-  history.forEach((item) => {
+  filteredHistory.forEach((item) => {
     const row = document.createElement("div");
     row.className = "history-item";
     row.innerHTML = `
       <strong>${escapeHTML(item.studentName || "Chưa có tên")}</strong>
       <span>${escapeHTML(item.studentEmail || "Chưa có email")}</span>
+      <span>${escapeHTML(item.studentClass || "Chưa nhập lớp")}</span>
       <strong>${escapeHTML(item.fileName)}</strong>
       <span>${formatDateTime(item.submittedAt)}</span>
       <span>Tổng: ${item.total}</span>
       <span>Đúng: ${item.correct}</span>
       <span>Điểm: ${item.score}</span>
-      <span>${escapeHTML(item.uploadStatus || "Chưa có trạng thái gửi web")}</span>
     `;
     historyList.appendChild(row);
   });
+}
+
+function updateHistoryFilterOptions(history) {
+  updateSelectOptions(historyExamFilter, history.map((item) => item.fileName), "Tất cả đề thi");
+  updateSelectOptions(historyClassFilter, history.map((item) => item.studentClass).filter(Boolean), "Tất cả lớp");
+}
+
+function updateSelectOptions(select, values, defaultLabel) {
+  const selectedValue = select.value;
+  const uniqueValues = [...new Set(values.filter(Boolean))].sort((left, right) => left.localeCompare(right, "vi"));
+  select.innerHTML = `<option value="">${defaultLabel}</option>${uniqueValues.map((value) => `<option value="${escapeHTML(value)}">${escapeHTML(value)}</option>`).join("")}`;
+  select.value = uniqueValues.includes(selectedValue) ? selectedValue : "";
+}
+
+function filterHistory(history) {
+  return QuizResults.filter(history, {
+    query: historySearchInput.value,
+    exam: historyExamFilter.value,
+    studentClass: historyClassFilter.value,
+    fromDate: historyDateFromInput.value,
+    toDate: historyDateToInput.value
+  });
+}
+
+function renderDashboardSummary(history) {
+  const metrics = QuizResults.metrics(history, (item) => normalizeEmail(item.studentEmail) || normalizeAttemptLearnerId(item.studentName));
+
+  dashboardSummary.innerHTML = `
+    <div class="dashboard-stat"><strong>${metrics.submissionCount}</strong><span>Lượt nộp bài</span></div>
+    <div class="dashboard-stat"><strong>${metrics.studentCount}</strong><span>Học viên</span></div>
+    <div class="dashboard-stat"><strong>${metrics.averageScore}</strong><span>Điểm trung bình</span></div>
+    <div class="dashboard-stat"><strong>${metrics.passRate}</strong><span>Tỷ lệ từ 5 điểm</span></div>
+  `;
+}
+
+function resetHistoryFilters() {
+  historySearchInput.value = "";
+  historyExamFilter.value = "";
+  historyClassFilter.value = "";
+  historyDateFromInput.value = "";
+  historyDateToInput.value = "";
+  renderHistory();
 }
 
 function getHistory() {
@@ -2100,6 +2131,7 @@ function exportResultCSV() {
   const rows = [
     ["Người thi", latestResult.studentName],
     ["Email nhận kết quả", latestResult.studentEmail || ""],
+    ["Lớp / đơn vị", latestResult.studentClass || ""],
     ["Tên file đề", latestResult.fileName],
     ["Ngày giờ làm bài", formatDateTime(latestResult.submittedAt)],
     ["Tổng số câu", latestResult.total],
@@ -2148,6 +2180,7 @@ function exportResultTXT() {
   const lines = [
     `Người thi: ${latestResult.studentName}`,
     `Email nhận kết quả: ${latestResult.studentEmail || ""}`,
+    `Lớp / đơn vị: ${latestResult.studentClass || ""}`,
     `Tên file đề: ${latestResult.fileName}`,
     `Ngày giờ làm bài: ${formatDateTime(latestResult.submittedAt)}`,
     `Tổng số câu: ${latestResult.total}`,
@@ -2195,14 +2228,7 @@ function buildAntiCheatLogRows(logs) {
 }
 
 function shuffleArray(array) {
-  const cloned = [...array];
-
-  for (let index = cloned.length - 1; index > 0; index -= 1) {
-    const randomIndex = Math.floor(Math.random() * (index + 1));
-    [cloned[index], cloned[randomIndex]] = [cloned[randomIndex], cloned[index]];
-  }
-
-  return cloned;
+  return QuizCore.shuffleArray(array);
 }
 
 function showMessage(text, type) {
@@ -2224,53 +2250,15 @@ function downloadFile(fileName, content, mimeType) {
 }
 
 function encodeQuizPayload(payload) {
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  let binary = "";
-
-  for (let index = 0; index < bytes.length; index += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-  }
-
-  return btoa(binary)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/g, "");
+  return QuizSharing.encode(payload);
 }
 
 function decodeQuizPayload(encodedPayload) {
-  const base64 = encodedPayload
-    .replace(/-/g, "+")
-    .replace(/_/g, "/")
-    .padEnd(Math.ceil(encodedPayload.length / 4) * 4, "=");
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-
-  return JSON.parse(new TextDecoder().decode(bytes));
+  return QuizSharing.decode(encodedPayload);
 }
 
 function createExamId(payload) {
-  const source = JSON.stringify({
-    fileName: payload.fileName,
-    settings: payload.settings,
-    questions: payload.questions
-  });
-
-  return `de-${hashString(source)}`;
-}
-
-function hashString(value) {
-  let hash = 0x811c9dc5;
-
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 0x01000193);
-  }
-
-  return (hash >>> 0).toString(36);
+  return QuizSharing.createExamId(payload);
 }
 
 function normalizeEmail(value) {

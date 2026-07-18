@@ -95,3 +95,11 @@ Khi tạo link trên website, hãy chờ dòng báo:
 `Đã lưu đề. Học viên có thể mở link ngắn này để thi.`
 
 Nếu học viên mở link mà thấy lỗi không tải được đề, hãy kiểm tra Google Sheet đã có sheet `DeThi` và Apps Script đã deploy `New version` chưa.
+# Cấu hình bảo mật
+
+Trong **Project Settings > Script properties**, tạo hai thuộc tính:
+
+- `SPREADSHEET_ID`: ID của Google Sheet nhận dữ liệu.
+- `ADMIN_CODE`: mã riêng của giáo viên để khóa/mở đề và xem báo cáo.
+
+Không ghi hai giá trị này vào mã nguồn hoặc gửi cho học viên.
